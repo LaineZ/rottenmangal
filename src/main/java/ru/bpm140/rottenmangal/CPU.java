@@ -1,6 +1,5 @@
 package ru.bpm140.rottenmangal;
 import ru.bpm140.rottenmangal.devices.UartDevice;
-import ru.bpm140.rottenmangal.interfaces.UartListener;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
