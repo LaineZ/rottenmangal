@@ -1,4 +1,5 @@
 package ru.bpm140.rottenmangal;
+
 import ru.bpm140.rottenmangal.devices.UartDevice;
 
 import java.util.ArrayList;
@@ -8,9 +9,11 @@ import java.util.List;
 public class CPU {
     // Memory map
     private static final int MMIO_BASE = 0x10000000;
-    private static final int BUS_CTRL = MMIO_BASE;
-    private static final int BUS_ADDRESS_SELECT = MMIO_BASE + 0x4;
-    private static final int BUS_DATA = MMIO_BASE + 0x8;
+
+    private static final int BUS_CTRL = MMIO_BASE + 0x00; // 1 byte
+    private static final int BUS_STATUS = MMIO_BASE + 0x01; // 1 byte
+    private static final int BUS_ADDRESS_SELECT = MMIO_BASE + 0x02; // 1 byte + alignment
+    private static final int BUS_DATA = MMIO_BASE + 0x04; // 4 bytes
 
     // CPU State
     int[] registers = new int[32];
@@ -93,6 +96,7 @@ public class CPU {
         this.registers = new int[32];
         this.oldPc = 0;
         resetBusState();
+        this.bus.setStatus(Bus.STATUS_OK);
         this.interruptController = new InterruptController();
         this.machineTimer = new MachineTimer();
         registerCsrs();
@@ -166,6 +170,10 @@ public class CPU {
     }
 
     public Integer load8(int addr) {
+        if (addr == BUS_STATUS) {
+            return bus.getStatus();
+        }
+
         if (UartDevice.contains(addr)) {
             return uartDevice.readRegister(addr - UartDevice.BASE);
         }
@@ -180,6 +188,10 @@ public class CPU {
     }
 
     public Integer load16(int addr) {
+        if (addr == BUS_STATUS) {
+            return bus.getStatus();
+        }
+
         Integer b0 = load8(addr);
         if (b0 == null) return null;
 
@@ -190,8 +202,13 @@ public class CPU {
     }
 
     public Integer load32(int addr) {
+        if (addr == BUS_STATUS) {
+            return bus.getStatus();
+        }
+
         if (addr == BUS_DATA) {
             if (!busPending) {
+                bus.setStatus(Bus.STATUS_MODE_ERROR);
                 enterException(CPUStatus.ExceptionCause.UNINITIALIZED_BUS_CONTROL, addr);
                 return null;
             }
@@ -203,6 +220,7 @@ public class CPU {
             }
 
             if (!busRead) {
+                bus.setStatus(Bus.STATUS_MODE_ERROR);
                 enterException(CPUStatus.ExceptionCause.BUS_CONTROL_READ_ON_WRITE, addr);
                 return null;
             }
@@ -228,11 +246,18 @@ public class CPU {
     }
 
     public boolean store8(int addr, int value) {
+        if (addr == BUS_STATUS) {
+            bus.setStatus(Bus.STATUS_MODE_ERROR);
+            enterException(CPUStatus.ExceptionCause.STORE_FAULT, addr);
+            return false;
+        }
+
         // BUS CONTROL
         if (addr == BUS_CTRL) {
             // 0x0 - RESET
             if (value == 0) {
                 resetBusState();
+                bus.setStatus(Bus.STATUS_OK);
             }
 
             if (value == 0x1 || value == 0x2) {
@@ -253,6 +278,8 @@ public class CPU {
             if (value == 0x3 && busPending && !busPresence) {
                 busValue = bus.send(busAddress, busValue, busRead);
                 resetBusState();
+            } else if (value == 0x3) {
+                bus.setStatus(Bus.STATUS_MODE_ERROR);
             }
 
             return true;
@@ -262,6 +289,7 @@ public class CPU {
             if (busPending) {
                 busAddress = value;
             } else {
+                bus.setStatus(Bus.STATUS_MODE_ERROR);
                 enterException(CPUStatus.ExceptionCause.UNINITIALIZED_BUS_CONTROL, addr);
                 return false;
             }
@@ -294,16 +322,19 @@ public class CPU {
     public void store32(int addr, int value) {
         if (addr == BUS_DATA) {
             if (!busPending) {
+                bus.setStatus(Bus.STATUS_MODE_ERROR);
                 enterException(CPUStatus.ExceptionCause.UNINITIALIZED_BUS_CONTROL, addr);
                 return;
             }
 
             if (busPresence) {
+                bus.setStatus(Bus.STATUS_MODE_ERROR);
                 enterException(CPUStatus.ExceptionCause.BUS_CONTROL_WRITE_ON_READ, addr);
                 return;
             }
 
             if (busRead) {
+                bus.setStatus(Bus.STATUS_MODE_ERROR);
                 enterException(CPUStatus.ExceptionCause.BUS_CONTROL_WRITE_ON_READ, addr);
                 return;
             }

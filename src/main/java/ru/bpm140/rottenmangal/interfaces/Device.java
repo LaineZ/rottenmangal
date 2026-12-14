@@ -2,9 +2,17 @@ package ru.bpm140.rottenmangal.interfaces;
 
 @FunctionalInterface
 public interface Device {
+    int STATUS_READY = 0;
+    int STATUS_BUSY = 1;
+    int STATUS_ERROR = 2;
+
     int handle(int value, boolean read);
 
     default int typeId() {
         return 0;
+    }
+
+    default int status() {
+        return STATUS_READY;
     }
 }

@@ -7,8 +7,15 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public class Bus {
+    public static final int STATUS_OK = 0;
+    public static final int STATUS_NO_DEVICE = 1;
+    public static final int STATUS_BUSY = 2;
+    public static final int STATUS_MODE_ERROR = 3;
+    public static final int STATUS_DEVICE_ERROR = 4;
+
     private final Map<Integer, Device> devices = new ConcurrentHashMap<>();
     private final AtomicInteger nextAddress = new AtomicInteger(1);
+    private volatile int status = STATUS_OK;
 
     public boolean attach(int address, Device device) {
         return devices.putIfAbsent(address, device) == null;
@@ -34,14 +41,42 @@ public class Bus {
         Device device = devices.get(address);
 
         if (device == null) {
+            status = STATUS_NO_DEVICE;
             return 0;
         }
 
-        return device.handle(value, read);
+        int deviceStatus = device.status();
+        if (deviceStatus == Device.STATUS_BUSY) {
+            status = STATUS_BUSY;
+            return 0;
+        }
+        if (deviceStatus == Device.STATUS_ERROR) {
+            status = STATUS_DEVICE_ERROR;
+            return 0;
+        }
+
+        int result = device.handle(value, read);
+        status = device.status() == Device.STATUS_ERROR ? STATUS_DEVICE_ERROR : STATUS_OK;
+        return result;
     }
 
     public int presence(int address) {
         Device device = devices.get(address);
-        return device == null ? 0 : device.typeId();
+
+        if (device == null) {
+            status = STATUS_NO_DEVICE;
+            return 0;
+        }
+
+        status = STATUS_OK;
+        return device.typeId();
+    }
+
+    public int getStatus() {
+        return status;
+    }
+
+    public void setStatus(int status) {
+        this.status = status & 0xFF;
     }
 }
