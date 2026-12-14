@@ -2,37 +2,46 @@ package ru.bpm140.rottenmangal;
 
 import ru.bpm140.rottenmangal.interfaces.Device;
 
-import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class Bus {
-    HashMap<Integer, Device> devices = new HashMap<>();
-    private int connectedDeviceIndex = 0;
+    private final Map<Integer, Device> devices = new ConcurrentHashMap<>();
+    private final AtomicInteger nextAddress = new AtomicInteger(1);
 
-    public int attach(Device dev) {
-        connectedDeviceIndex += 1;
-        devices.put(connectedDeviceIndex, dev);
-        return connectedDeviceIndex;
+    public boolean attach(int address, Device device) {
+        return devices.putIfAbsent(address, device) == null;
     }
 
-    public void detach(int id) {
-        connectedDeviceIndex--;
-        devices.remove(id);
+    public int attach(Device device) {
+        int address;
+        do {
+            address = nextAddress.getAndIncrement();
+        } while (devices.putIfAbsent(address, device) != null);
+        return address;
     }
 
-    public <T extends Device> T findByType(Class<T> type) {
-        for (Device d : devices.values()) {
-            if (type.isInstance(d)) {
-                return type.cast(d);
-            }
+    public boolean detach(int address, Device device) {
+        return devices.remove(address, device);
+    }
+
+    public void detach(int address) {
+        devices.remove(address);
+    }
+
+    public int send(int address, int value, boolean read) {
+        Device device = devices.get(address);
+
+        if (device == null) {
+            return 0;
         }
-        return null;
+
+        return device.handle(value, read);
     }
 
-    public int send(Packet p) {
-        Device d = devices.get(p.destinationAddress);
-        if (d == null) {
-            throw new RuntimeException("No device: " + p.destinationAddress);
-        }
-        return d.handle(p);
+    public int presence(int address) {
+        Device device = devices.get(address);
+        return device == null ? 0 : device.typeId();
     }
 }

@@ -16,7 +16,11 @@ public class CPU {
     int[] registers = new int[32];
     int pc = 0; // program counter
     int oldPc = 0; // old pc
-    private Packet packet = null;
+    private boolean busPending = false;
+    private boolean busRead = false;
+    private boolean busPresence = false;
+    private int busAddress = 0;
+    private int busValue = 0;
     public List<MemoryRegion> memory = new ArrayList<>();
     public InterruptController interruptController = new InterruptController();
     public Bus bus = new Bus();
@@ -88,7 +92,7 @@ public class CPU {
     public void reset(boolean off) {
         this.registers = new int[32];
         this.oldPc = 0;
-        this.packet = null;
+        resetBusState();
         this.interruptController = new InterruptController();
         this.machineTimer = new MachineTimer();
         registerCsrs();
@@ -186,6 +190,28 @@ public class CPU {
     }
 
     public Integer load32(int addr) {
+        if (addr == BUS_DATA) {
+            if (!busPending) {
+                enterException(CPUStatus.ExceptionCause.UNINITIALIZED_BUS_CONTROL, addr);
+                return null;
+            }
+
+            if (busPresence) {
+                int value = bus.presence(busAddress);
+                resetBusState();
+                return value;
+            }
+
+            if (!busRead) {
+                enterException(CPUStatus.ExceptionCause.BUS_CONTROL_READ_ON_WRITE, addr);
+                return null;
+            }
+
+            int value = bus.send(busAddress, 0, true);
+            resetBusState();
+            return value;
+        }
+
         Integer b0 = load8(addr);
         if (b0 == null) return null;
 
@@ -206,26 +232,35 @@ public class CPU {
         if (addr == BUS_CTRL) {
             // 0x0 - RESET
             if (value == 0) {
-                packet = null;
+                resetBusState();
             }
 
             if (value == 0x1 || value == 0x2) {
-                packet = new Packet();
-                packet.read = value == 0x1; // 0x1 - means read, 0x2 - writeCSR
+                busPending = true;
+                busRead = value == 0x1; // 0x1 - read, 0x2 - write
+                busPresence = false;
+                busValue = 0;
+            }
+
+            if (value == 0x4) {
+                busPending = true;
+                busRead = true;
+                busPresence = true;
+                busValue = 0;
             }
 
             // Send packet when CTL register == 3
-            if (value == 0x3 && packet != null) {
-                bus.send(packet);
-                store8(BUS_CTRL, 0x0);
+            if (value == 0x3 && busPending && !busPresence) {
+                busValue = bus.send(busAddress, busValue, busRead);
+                resetBusState();
             }
 
             return true;
         }
 
         if (addr == BUS_ADDRESS_SELECT) {
-            if (packet != null) {
-                packet.destinationAddress = value;
+            if (busPending) {
+                busAddress = value;
             } else {
                 enterException(CPUStatus.ExceptionCause.UNINITIALIZED_BUS_CONTROL, addr);
                 return false;
@@ -258,19 +293,23 @@ public class CPU {
 
     public void store32(int addr, int value) {
         if (addr == BUS_DATA) {
-            if (packet == null) {
+            if (!busPending) {
                 enterException(CPUStatus.ExceptionCause.UNINITIALIZED_BUS_CONTROL, addr);
                 return;
             }
 
-            if (packet.read) {
+            if (busPresence) {
                 enterException(CPUStatus.ExceptionCause.BUS_CONTROL_WRITE_ON_READ, addr);
                 return;
             }
 
-            packet.value = value;
-            bus.send(packet);
-            store8(BUS_CTRL, 0x0);
+            if (busRead) {
+                enterException(CPUStatus.ExceptionCause.BUS_CONTROL_WRITE_ON_READ, addr);
+                return;
+            }
+
+            bus.send(busAddress, value, false);
+            resetBusState();
             return;
         }
 
@@ -287,6 +326,14 @@ public class CPU {
         if (!store8(addr + 3, value >> 24)) {
             return;
         }
+    }
+
+    private void resetBusState() {
+        busPending = false;
+        busRead = false;
+        busPresence = false;
+        busAddress = 0;
+        busValue = 0;
     }
 
     void enterException(CPUStatus.ExceptionCause cause, int trapValue) {

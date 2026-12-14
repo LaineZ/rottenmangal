@@ -1,7 +1,10 @@
 package ru.bpm140.rottenmangal.interfaces;
 
-import ru.bpm140.rottenmangal.Packet;
-
+@FunctionalInterface
 public interface Device {
-    int handle(Packet p);
+    int handle(int value, boolean read);
+
+    default int typeId() {
+        return 0;
+    }
 }

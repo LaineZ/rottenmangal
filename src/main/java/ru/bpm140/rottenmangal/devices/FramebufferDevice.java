@@ -1,7 +1,6 @@
 package ru.bpm140.rottenmangal.devices;
 
 import ru.bpm140.rottenmangal.interfaces.Device;
-import ru.bpm140.rottenmangal.Packet;
 
 public class FramebufferDevice implements Device {
     public final byte[] fb;
@@ -34,8 +33,8 @@ public class FramebufferDevice implements Device {
     }
 
     @Override
-    public int handle(Packet p) {
-        int data = p.value;
+    public int handle(int value, boolean read) {
+        int data = value;
 
         int x = (data & 0xFF);
         int y = ((data >> 8) & 0xFF);
@@ -43,7 +42,7 @@ public class FramebufferDevice implements Device {
 
         var offset = y * getWidth() + x;
 
-        if (!p.read) {
+        if (!read) {
             fb[offset] = color;
             dirty = true;
         }
