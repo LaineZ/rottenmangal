@@ -1,7 +1,7 @@
 package ru.bpm140.rottenmangal.interfaces;
 
 @FunctionalInterface
-public interface Device {
+public interface LSDevice {
     int STATUS_READY = 0;
     int STATUS_BUSY = 1;
     int STATUS_ERROR = 2;
