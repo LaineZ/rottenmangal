@@ -1,6 +1,4 @@
-package ru.bpm140.rottenmangal;
-
-import ru.bpm140.rottenmangal.interfaces.HSDevice;
+package ru.bpm140.rottenmangal.hsbus;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;

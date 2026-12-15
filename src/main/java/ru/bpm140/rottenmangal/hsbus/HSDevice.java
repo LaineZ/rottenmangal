@@ -1,4 +1,4 @@
-package ru.bpm140.rottenmangal.interfaces;
+package ru.bpm140.rottenmangal.hsbus;
 
 @FunctionalInterface
 public interface HSDevice {

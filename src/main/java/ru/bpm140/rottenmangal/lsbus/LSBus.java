@@ -1,6 +1,4 @@
-package ru.bpm140.rottenmangal;
-
-import ru.bpm140.rottenmangal.interfaces.LSDevice;
+package ru.bpm140.rottenmangal.lsbus;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -46,8 +44,12 @@ public class LSBus {
         }
 
         int deviceStatus = device.status();
-        if (deviceStatus == LSDevice.STATUS_BUSY || deviceStatus == LSDevice.STATUS_ERROR) {
-            status = deviceStatus;
+        if (deviceStatus == LSDevice.STATUS_BUSY) {
+            status = STATUS_BUSY;
+            return 0;
+        }
+        if (deviceStatus == LSDevice.STATUS_ERROR) {
+            status = STATUS_DEVICE_ERROR;
             return 0;
         }
 

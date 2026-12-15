@@ -1,4 +1,4 @@
-package ru.bpm140.rottenmangal.interfaces;
+package ru.bpm140.rottenmangal.lsbus;
 
 @FunctionalInterface
 public interface LSDevice {
