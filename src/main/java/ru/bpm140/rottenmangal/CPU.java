@@ -1,6 +1,10 @@
 package ru.bpm140.rottenmangal;
 import ru.bpm140.rottenmangal.hsbus.HSBus;
 import ru.bpm140.rottenmangal.lsbus.LSBus;
+import ru.bpm140.rottenmangal.memory.MemoryReadable;
+import ru.bpm140.rottenmangal.memory.MemoryRegion;
+import ru.bpm140.rottenmangal.memory.MemoryResult;
+import ru.bpm140.rottenmangal.memory.MemoryWritable;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -115,8 +119,7 @@ public class CPU {
         if (r == null) {
             return;
         }
-        var offset = r.offset(addr);
-        r.data[offset] = value;
+        r.flatMemWrite(addr, value);
     }
 
     public void loadELF(byte[] elf) throws IllegalArgumentException {
@@ -168,6 +171,42 @@ public class CPU {
         csrRegistry.write(addr, value);
     }
 
+    private Integer load(int addr, int width) {
+        MemoryRegion r = findRegion(addr);
+        if (r instanceof MemoryReadable) {
+            switch (((MemoryReadable) r).read(addr, width)) {
+                case MemoryResult.Success s -> {
+                    return s.value();
+                }
+                case MemoryResult.Fault f -> {
+                    enterException(f.cause(), addr);
+                    return null;
+                }
+            }
+        }
+
+        enterException(CPUStatus.ExceptionCause.LOAD_FAULT, addr);
+        return null;
+    }
+
+    private boolean store(int addr, int width, int value) {
+        MemoryRegion r = findRegion(addr);
+        if (r instanceof MemoryWritable) {
+            switch (((MemoryWritable) r).write(addr, width, value)) {
+                case MemoryResult.Success govno -> {
+                    return true;
+                }
+                case MemoryResult.Fault f -> {
+                    enterException(f.cause(), addr);
+                    return false;
+                }
+            }
+        }
+
+        enterException(CPUStatus.ExceptionCause.STORE_FAULT, addr);
+        return false;
+    }
+
     public Integer load8(int addr) {
         if (hsbus.contains(addr)) {
             Integer value = hsbus.read(addr, 1);
@@ -181,13 +220,7 @@ public class CPU {
             return lsbus.getStatus();
         }
 
-        MemoryRegion r = findRegion(addr);
-        if (r != null && r.read) {
-            return r.data[r.offset(addr)] & 0xFF;
-        }
-
-        enterException(CPUStatus.ExceptionCause.LOAD_FAULT, addr);
-        return null;
+        return load(addr, 1);
     }
 
     public Integer load16(int addr) {
@@ -204,13 +237,7 @@ public class CPU {
             return lsbus.getStatus();
         }
 
-        Integer b0 = load8(addr);
-        if (b0 == null) return null;
-
-        Integer b1 = load8(addr + 1);
-        if (b1 == null) return null;
-
-        return b0 | (b1 << 8);
+        return load(addr, 2);
     }
 
     public Integer load32(int addr) {
@@ -250,19 +277,7 @@ public class CPU {
             return value;
         }
 
-        Integer b0 = load8(addr);
-        if (b0 == null) return null;
-
-        Integer b1 = load8(addr + 1);
-        if (b1 == null) return null;
-
-        Integer b2 = load8(addr + 2);
-        if (b2 == null) return null;
-
-        Integer b3 = load8(addr + 3);
-        if (b3 == null) return null;
-
-        return b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
+        return load(addr, 4);
     }
 
     public boolean store8(int addr, int value) {
@@ -324,76 +339,53 @@ public class CPU {
             return true;
         }
 
-        MemoryRegion r = findRegion(addr);
-        if (r != null && r.write) {
-            r.data[r.offset(addr)] = (byte) value;
-            return true;
-        }
-
-        enterException(CPUStatus.ExceptionCause.STORE_FAULT, addr);
-        return false;
+        return store(addr, 1, value);
     }
 
-    public void store16(int addr, int value) {
+    public boolean store16(int addr, int value) {
         if (hsbus.contains(addr)) {
             if (!hsbus.write(addr, value & 0xFFFF, 2)) {
                 enterException(CPUStatus.ExceptionCause.STORE_FAULT, addr);
             }
-            return;
+            return false;
         }
 
-        if (!store8(addr, value)) {
-            return;
-        }
-
-        store8(addr + 1, value >> 8);
+        return store(addr, 2, value);
     }
 
-    public void store32(int addr, int value) {
+    public boolean store32(int addr, int value) {
         if (hsbus.contains(addr)) {
             if (!hsbus.write(addr, value, 4)) {
                 enterException(CPUStatus.ExceptionCause.STORE_FAULT, addr);
             }
-            return;
+            return false;
         }
 
         if (addr == LSBUS_DATA) {
             if (!busPending) {
                 lsbus.setStatus(lsbus.STATUS_MODE_ERROR);
                 enterException(CPUStatus.ExceptionCause.UNINITIALIZED_BUS_CONTROL, addr);
-                return;
+                return false;
             }
 
             if (busPresence) {
                 lsbus.setStatus(lsbus.STATUS_MODE_ERROR);
                 enterException(CPUStatus.ExceptionCause.BUS_CONTROL_WRITE_ON_READ, addr);
-                return;
+                return false;
             }
 
             if (busRead) {
                 lsbus.setStatus(lsbus.STATUS_MODE_ERROR);
                 enterException(CPUStatus.ExceptionCause.BUS_CONTROL_WRITE_ON_READ, addr);
-                return;
+                return false;
             }
 
             lsbus.send(busAddress, value, false);
             resetBusState();
-            return;
+            return false;
         }
 
-        // Other
-        if (!store8(addr, value)) {
-            return;
-        }
-        if (!store8(addr + 1, value >> 8)) {
-            return;
-        }
-        if (!store8(addr + 2, value >> 16)) {
-            return;
-        }
-        if (!store8(addr + 3, value >> 24)) {
-            return;
-        }
+        return store(addr, 4, value);
     }
 
     private void resetBusState() {

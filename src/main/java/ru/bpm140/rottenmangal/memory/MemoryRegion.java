@@ -1,18 +1,14 @@
-package ru.bpm140.rottenmangal;
+package ru.bpm140.rottenmangal.memory;
 
-public class MemoryRegion {
-    final int base;
-    final int size;
+public abstract class MemoryRegion {
+    public final int base;
+    public final int size;
     byte[] data;
-    boolean read;
-    public boolean write;
 
-    public MemoryRegion(int base, int size, boolean r, boolean w) {
+    public MemoryRegion(int base, int size) {
         this.base = base;
         this.size = size;
         this.data = new byte[size];
-        this.read = r;
-        this.write = w;
     }
 
     public int getBase() {
@@ -42,10 +38,18 @@ public class MemoryRegion {
         return this.data.clone();
     }
 
-    boolean contains(int addr) {
+    public boolean contains(int addr) {
         return addr >= base && addr < base + size;
     }
-    int offset(int addr) {
+    public int offset(int addr) {
         return addr - base;
+    }
+
+    /**
+     * Forcefully write into the memory. For deserialization and state restore purposes only
+     */
+    public void flatMemWrite(int address, byte value) {
+        var offset = this.offset(address);
+        this.data[offset] = value;
     }
 }
