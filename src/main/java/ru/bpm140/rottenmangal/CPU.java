@@ -1,5 +1,4 @@
 package ru.bpm140.rottenmangal;
-import ru.bpm140.rottenmangal.hsbus.HSBus;
 import ru.bpm140.rottenmangal.lsbus.LSBus;
 import ru.bpm140.rottenmangal.memory.MemoryReadable;
 import ru.bpm140.rottenmangal.memory.MemoryRegion;
@@ -11,31 +10,19 @@ import java.util.LinkedHashMap;
 import java.util.List;
 
 public class CPU {
-    // Memory map
-    private static final int MMIO_BASE = 0x10000000;
-    private static final int LSBUS_CTRL = MMIO_BASE + 0x00; // 1 byte
-    private static final int LSBUS_STATUS = MMIO_BASE + 0x01; // 1 byte
-    private static final int LSBUS_ADDRESS_SELECT = MMIO_BASE + 0x02; // 1 byte + alignment
-    private static final int LSBUS_DATA = MMIO_BASE + 0x04; // 4 bytes
-
     // CPU State
     int[] registers = new int[32];
     int pc = 0; // program counter
     int oldPc = 0; // old pc
-    private boolean busPending = false;
-    private boolean busRead = false;
-    private boolean busPresence = false;
-    private int busAddress = 0;
-    private int busValue = 0;
     public List<MemoryRegion> memory = new ArrayList<>();
     public InterruptController interruptController = new InterruptController();
     public LSBus lsbus = new LSBus();
-    public HSBus hsbus = new HSBus();
     public MachineTimer machineTimer = new MachineTimer();
     final CsrRegistry csrRegistry = new CsrRegistry();
 
     public CPU() {
         registerCsrs();
+        memory.add(lsbus);
     }
 
     private void registerCsrs() {
@@ -98,8 +85,7 @@ public class CPU {
     public void reset(boolean off) {
         this.registers = new int[32];
         this.oldPc = 0;
-        resetBusState();
-        this.lsbus.setStatus(lsbus.STATUS_OK);
+        this.lsbus.reset();
         this.interruptController = new InterruptController();
         this.machineTimer = new MachineTimer();
         registerCsrs();
@@ -208,192 +194,27 @@ public class CPU {
     }
 
     public Integer load8(int addr) {
-        if (hsbus.contains(addr)) {
-            Integer value = hsbus.read(addr, 1);
-            if (value == null) {
-                enterException(CPUStatus.ExceptionCause.LOAD_FAULT, addr);
-            }
-            return value;
-        }
-
-        if (addr == LSBUS_STATUS) {
-            return lsbus.getStatus();
-        }
-
         return load(addr, 1);
     }
 
     public Integer load16(int addr) {
-        if (hsbus.contains(addr)) {
-            Integer value = hsbus.read(addr, 2);
-            if (value == null) {
-                enterException(CPUStatus.ExceptionCause.LOAD_FAULT, addr);
-                return null;
-            }
-            return value & 0xFFFF;
-        }
-
-        if (addr == LSBUS_STATUS) {
-            return lsbus.getStatus();
-        }
-
         return load(addr, 2);
     }
 
     public Integer load32(int addr) {
-        if (hsbus.contains(addr)) {
-            Integer value = hsbus.read(addr, 4);
-            if (value == null) {
-                enterException(CPUStatus.ExceptionCause.LOAD_FAULT, addr);
-            }
-            return value;
-        }
-
-        if (addr == LSBUS_STATUS) {
-            return lsbus.getStatus();
-        }
-
-        if (addr == LSBUS_DATA) {
-            if (!busPending) {
-                lsbus.setStatus(lsbus.STATUS_MODE_ERROR);
-                enterException(CPUStatus.ExceptionCause.UNINITIALIZED_BUS_CONTROL, addr);
-                return null;
-            }
-
-            if (busPresence) {
-                int value = lsbus.presence(busAddress);
-                resetBusState();
-                return value;
-            }
-
-            if (!busRead) {
-                lsbus.setStatus(lsbus.STATUS_MODE_ERROR);
-                enterException(CPUStatus.ExceptionCause.BUS_CONTROL_READ_ON_WRITE, addr);
-                return null;
-            }
-
-            int value = lsbus.send(busAddress, 0, true);
-            resetBusState();
-            return value;
-        }
-
         return load(addr, 4);
     }
 
     public boolean store8(int addr, int value) {
-        if (hsbus.contains(addr)) {
-            if (!hsbus.write(addr, value & 0xFF, 1)) {
-                enterException(CPUStatus.ExceptionCause.STORE_FAULT, addr);
-                return false;
-            }
-            return true;
-        }
-
-        if (addr == LSBUS_STATUS) {
-            lsbus.setStatus(lsbus.STATUS_MODE_ERROR);
-            enterException(CPUStatus.ExceptionCause.STORE_FAULT, addr);
-            return false;
-        }
-
-        // BUS CONTROL
-        if (addr == LSBUS_CTRL) {
-            // 0x0 - RESET
-            if (value == 0) {
-                resetBusState();
-                lsbus.setStatus(lsbus.STATUS_OK);
-            }
-
-            if (value == 0x1 || value == 0x2) {
-                busPending = true;
-                busRead = value == 0x1; // 0x1 - read, 0x2 - write
-                busPresence = false;
-                busValue = 0;
-            }
-
-            if (value == 0x4) {
-                busPending = true;
-                busRead = true;
-                busPresence = true;
-                busValue = 0;
-            }
-
-            // Send packet when CTL register == 3
-            if (value == 0x3 && busPending && !busPresence) {
-                busValue = lsbus.send(busAddress, busValue, busRead);
-                resetBusState();
-            } else if (value == 0x3) {
-                lsbus.setStatus(lsbus.STATUS_MODE_ERROR);
-            }
-
-            return true;
-        }
-
-        if (addr == LSBUS_ADDRESS_SELECT) {
-            if (busPending) {
-                busAddress = value;
-            } else {
-                lsbus.setStatus(lsbus.STATUS_MODE_ERROR);
-                enterException(CPUStatus.ExceptionCause.UNINITIALIZED_BUS_CONTROL, addr);
-                return false;
-            }
-            return true;
-        }
-
         return store(addr, 1, value);
     }
 
     public boolean store16(int addr, int value) {
-        if (hsbus.contains(addr)) {
-            if (!hsbus.write(addr, value & 0xFFFF, 2)) {
-                enterException(CPUStatus.ExceptionCause.STORE_FAULT, addr);
-            }
-            return false;
-        }
-
         return store(addr, 2, value);
     }
 
     public boolean store32(int addr, int value) {
-        if (hsbus.contains(addr)) {
-            if (!hsbus.write(addr, value, 4)) {
-                enterException(CPUStatus.ExceptionCause.STORE_FAULT, addr);
-            }
-            return false;
-        }
-
-        if (addr == LSBUS_DATA) {
-            if (!busPending) {
-                lsbus.setStatus(lsbus.STATUS_MODE_ERROR);
-                enterException(CPUStatus.ExceptionCause.UNINITIALIZED_BUS_CONTROL, addr);
-                return false;
-            }
-
-            if (busPresence) {
-                lsbus.setStatus(lsbus.STATUS_MODE_ERROR);
-                enterException(CPUStatus.ExceptionCause.BUS_CONTROL_WRITE_ON_READ, addr);
-                return false;
-            }
-
-            if (busRead) {
-                lsbus.setStatus(lsbus.STATUS_MODE_ERROR);
-                enterException(CPUStatus.ExceptionCause.BUS_CONTROL_WRITE_ON_READ, addr);
-                return false;
-            }
-
-            lsbus.send(busAddress, value, false);
-            resetBusState();
-            return false;
-        }
-
         return store(addr, 4, value);
-    }
-
-    private void resetBusState() {
-        busPending = false;
-        busRead = false;
-        busPresence = false;
-        busAddress = 0;
-        busValue = 0;
     }
 
     void enterException(CPUStatus.ExceptionCause cause, int trapValue) {
