@@ -25,7 +25,6 @@ public class LSBus extends MemoryRegion implements MemoryReadable, MemoryWritabl
     public static final int DATA = MMIO_BASE + 0x04;
 
     private final Map<Integer, LSDevice> devices = new ConcurrentHashMap<>();
-    private final AtomicInteger nextAddress = new AtomicInteger(1);
     private volatile int status = STATUS_OK;
     private boolean busPending = false;
     private boolean busRead = false;
@@ -154,14 +153,6 @@ public class LSBus extends MemoryRegion implements MemoryReadable, MemoryWritabl
 
     public boolean attach(int address, LSDevice device) {
         return devices.putIfAbsent(address, device) == null;
-    }
-
-    public int attach(LSDevice device) {
-        int address;
-        do {
-            address = nextAddress.getAndIncrement();
-        } while (devices.putIfAbsent(address, device) != null);
-        return address;
     }
 
     public boolean detach(int address, LSDevice device) {
