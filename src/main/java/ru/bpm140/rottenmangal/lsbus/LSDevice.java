@@ -15,4 +15,7 @@ public interface LSDevice {
     default int status() {
         return STATUS_READY;
     }
+
+    default void reset() {
+    }
 }

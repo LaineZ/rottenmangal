@@ -141,6 +141,9 @@ public class LSBus extends MemoryRegion implements MemoryReadable, MemoryWritabl
     public void reset() {
         resetTransaction();
         status = STATUS_OK;
+        for (LSDevice device : devices.values()) {
+            device.reset();
+        }
     }
 
     private void resetTransaction() {

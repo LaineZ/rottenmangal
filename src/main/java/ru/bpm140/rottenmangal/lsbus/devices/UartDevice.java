@@ -71,4 +71,9 @@ public class UartDevice implements LSDevice {
         txQueue.clear();
         txCount.set(0);
     }
+
+    @Override
+    public void reset() {
+        clear();
+    }
 }
