@@ -14,7 +14,8 @@ public class UartDevice implements LSDevice {
     private static final int TX_CAPACITY = 100;
 
     private final CopyOnWriteArrayList<UartListener> listeners = new CopyOnWriteArrayList<>();
-    private final Queue<Character> txQueue = new ConcurrentLinkedQueue<>();
+    // use int for UTF-8 code point
+    private final Queue<Integer> txQueue = new ConcurrentLinkedQueue<>();
     private final AtomicInteger txCount = new AtomicInteger();
 
     public void addListener(UartListener listener) {
@@ -41,19 +42,17 @@ public class UartDevice implements LSDevice {
             return STATUS_TX_READY;
         }
 
-        char c = (char) (value & 0xFF);
-
         if (txCount.get() < TX_CAPACITY) {
-            txQueue.add(c);
+            txQueue.add(value);
             txCount.incrementAndGet();
         }
 
-        return value & 0xFF;
+        return value;
     }
 
     public boolean flush() {
         boolean flushed = false;
-        Character c;
+        Integer c;
 
         while ((c = txQueue.poll()) != null) {
             txCount.decrementAndGet();
