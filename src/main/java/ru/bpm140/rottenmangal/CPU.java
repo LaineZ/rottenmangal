@@ -1,28 +1,22 @@
 package ru.bpm140.rottenmangal;
 import ru.bpm140.rottenmangal.lsbus.LSBus;
-import ru.bpm140.rottenmangal.memory.MemoryReadable;
-import ru.bpm140.rottenmangal.memory.MemoryRegion;
 import ru.bpm140.rottenmangal.memory.MemoryResult;
-import ru.bpm140.rottenmangal.memory.MemoryWritable;
-
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.List;
 
 public class CPU {
     // CPU State
     int[] registers = new int[32];
     int pc = 0; // program counter
     int oldPc = 0; // old pc
-    public List<MemoryRegion> memory = new ArrayList<>();
+    public MemoryController memoryController = new MemoryController();
     public InterruptController interruptController = new InterruptController();
-    public LSBus lsbus = new LSBus();
+    public LSBus lsbus = new LSBus(this.memoryController);
     public MachineTimer machineTimer = new MachineTimer();
     final CsrRegistry csrRegistry = new CsrRegistry();
 
     public CPU() {
         registerCsrs();
-        memory.add(lsbus);
+        memoryController.memory.add(lsbus);
     }
 
     private void registerCsrs() {
@@ -35,13 +29,6 @@ public class CPU {
     private CPUStatus.ExceptionCause exceptionCause = CPUStatus.ExceptionCause.NONE;
     public int cycle = 0;
     public int entry = 0;
-
-    private MemoryRegion findRegion(int addr) {
-        for (MemoryRegion r : memory) {
-            if (r.contains(addr)) return r;
-        }
-        return null;
-    }
 
     public void restoreFromSnapshot(CPUSnapshot snapshot) {
         this.state = snapshot.state != null ? snapshot.state : CPUStatus.CPUState.HALTED;
@@ -71,7 +58,6 @@ public class CPU {
         return state;
     }
 
-
     public CPUStatus.ExceptionCause getExceptionCause() {
         return exceptionCause;
     }
@@ -85,7 +71,6 @@ public class CPU {
     public void reset(boolean off) {
         this.registers = new int[32];
         this.oldPc = 0;
-        this.lsbus.reset();
         this.interruptController = new InterruptController();
         this.machineTimer = new MachineTimer();
         registerCsrs();
@@ -98,14 +83,7 @@ public class CPU {
         }
         this.exceptionCause = CPUStatus.ExceptionCause.NONE;
         this.cycle = 0;
-    }
-
-    private void flatMemWrite(int addr, byte value) {
-        MemoryRegion r = findRegion(addr);
-        if (r == null) {
-            return;
-        }
-        r.flatMemWrite(addr, value);
+        this.memoryController.reset();
     }
 
     public void loadELF(byte[] elf) throws IllegalArgumentException {
@@ -138,11 +116,11 @@ public class CPU {
             int p_offset = readWord(elf, offset + 0x04);
 
             for (int j = 0; j < p_filesz; j++) {
-                flatMemWrite(p_vaddr + j, elf[p_offset + j]);
+                memoryController.flatMemWrite(p_vaddr + j, elf[p_offset + j]);
             }
 
             for (int j = p_filesz; j < p_memsz; j++) {
-                flatMemWrite(p_vaddr + j, (byte) 0);
+                memoryController.flatMemWrite(p_vaddr + j, (byte) 0);
             }
         }
 
@@ -158,39 +136,27 @@ public class CPU {
     }
 
     private Integer load(int addr, int width) {
-        MemoryRegion r = findRegion(addr);
-        if (r instanceof MemoryReadable) {
-            switch (((MemoryReadable) r).read(addr, width)) {
-                case MemoryResult.Success s -> {
-                    return s.value();
-                }
-                case MemoryResult.Fault f -> {
-                    enterException(f.cause(), addr);
-                    return null;
-                }
+        switch (memoryController.load(addr, width)) {
+            case MemoryResult.Success s -> {
+                return s.value();
+            }
+            case MemoryResult.Fault f -> {
+                enterException(f.cause(), addr);
+                return null;
             }
         }
-
-        enterException(CPUStatus.ExceptionCause.LOAD_FAULT, addr);
-        return null;
     }
 
     private boolean store(int addr, int width, int value) {
-        MemoryRegion r = findRegion(addr);
-        if (r instanceof MemoryWritable) {
-            switch (((MemoryWritable) r).write(addr, width, value)) {
-                case MemoryResult.Success govno -> {
-                    return true;
-                }
-                case MemoryResult.Fault f -> {
-                    enterException(f.cause(), addr);
-                    return false;
-                }
+        switch (memoryController.store(addr, width, value)) {
+            case MemoryResult.Success govno -> {
+                return true;
+            }
+            case MemoryResult.Fault f -> {
+                enterException(f.cause(), addr);
+                return false;
             }
         }
-
-        enterException(CPUStatus.ExceptionCause.STORE_FAULT, addr);
-        return false;
     }
 
     public Integer load8(int addr) {

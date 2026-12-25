@@ -3,7 +3,6 @@ package ru.bpm140.rottenmangal.utils;
 import ru.bpm140.rottenmangal.CPU;
 import ru.bpm140.rottenmangal.CPUStatus;
 import ru.bpm140.rottenmangal.memory.CPURAMRegion;
-import ru.bpm140.rottenmangal.memory.MemoryRegion;
 
 import java.io.InputStream;
 
@@ -14,8 +13,8 @@ public class CPUUtils {
                 .getResourceAsStream(file);
         byte[] elf = is.readAllBytes();
         CPU cpu = new CPU();
-        var memory = new CPURAMRegion(16 * 1024 * 1024);
-        cpu.memory.add(memory);
+        var memory = new CPURAMRegion(16 * 1024 * 1024, false);
+        cpu.memoryController.memory.add(memory);
         cpu.loadELF(elf);
         cpu.setRunning();
         return cpu;

@@ -1,6 +1,7 @@
 package ru.bpm140.rottenmangal.lsbus;
 
 import ru.bpm140.rottenmangal.CPUStatus;
+import ru.bpm140.rottenmangal.MemoryController;
 import ru.bpm140.rottenmangal.memory.MemoryReadable;
 import ru.bpm140.rottenmangal.memory.MemoryRegion;
 import ru.bpm140.rottenmangal.memory.MemoryResult;
@@ -8,7 +9,6 @@ import ru.bpm140.rottenmangal.memory.MemoryWritable;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
 
 public class LSBus extends MemoryRegion implements MemoryReadable, MemoryWritable {
     public static final int STATUS_OK = 0;
@@ -19,139 +19,148 @@ public class LSBus extends MemoryRegion implements MemoryReadable, MemoryWritabl
 
     public static final int MMIO_BASE = 0x10000000;
     public static final int MMIO_SIZE = 8;
-    public static final int CTRL = MMIO_BASE + 0x00;
-    public static final int STATUS_REG = MMIO_BASE + 0x01;
-    public static final int ADDRESS_SELECT = MMIO_BASE + 0x02;
-    public static final int DATA = MMIO_BASE + 0x04;
+    private static final MMIOData CTRL = new MMIOData(0x0, 1);
+    private static final MMIOData BUS_STATUS = new MMIOData(0x1, 1);
+    private static final MMIOData ADDRESS_SELECT = new MMIOData(0x2, 1);
+    private static final MMIOData DATA_LENGTH = new MMIOData(0x3, 1);
+    private static final MMIOData DATA_POINTER = new MMIOData(0x4, 4);
+
+    public static final int CTRL_RESET = 0;
+    public static final int CTRL_READ = 1;
+    public static final int CTRL_WRITE = 2;
+    public static final int CTRL_PRESENCE = 3;
 
     private final Map<Integer, LSDevice> devices = new ConcurrentHashMap<>();
-    private volatile int status = STATUS_OK;
-    private boolean busPending = false;
-    private boolean busRead = false;
-    private boolean busPresence = false;
-    private int busAddress = 0;
-    private int busValue = 0;
+    private final MemoryController memoryController;
 
-    public LSBus() {
-        super(MMIO_BASE, MMIO_SIZE);
+    public LSBus(MemoryController memoryController) {
+        super(MMIO_BASE, MMIO_SIZE, true);
+        this.memoryController = memoryController;
+    }
+
+    private int busAddress() {
+        return data[ADDRESS_SELECT.offset()];
+    }
+
+    private int dataLength() {
+        return data[DATA_LENGTH.offset()];
+    }
+
+    private int dataPointer() {
+        return data[DATA_POINTER.offset()];
+    }
+
+    private int status() {
+        return data[BUS_STATUS.offset()];
+    }
+
+    private int ctrl() {
+        return data[CTRL.offset()];
     }
 
     @Override
     public MemoryResult read(int addr, int width) {
-        if (addr == STATUS_REG) {
-            return new MemoryResult.Success(status);
+        int offset = offset(addr);
+
+        int value = 0;
+
+        for (int i = 0; i < width; i++) {
+            value |= (data[offset + i] & 0xFF) << (i * 8);
         }
 
-        if (addr == DATA && width == 4) {
-            if (!busPending) {
-                status = STATUS_MODE_ERROR;
-                return new MemoryResult.Fault(CPUStatus.ExceptionCause.UNINITIALIZED_BUS_CONTROL);
-            }
-
-            if (busPresence) {
-                int value = presence(busAddress);
-                resetTransaction();
-                return new MemoryResult.Success(value);
-            }
-
-            if (!busRead) {
-                status = STATUS_MODE_ERROR;
-                return new MemoryResult.Fault(CPUStatus.ExceptionCause.BUS_CONTROL_READ_ON_WRITE);
-            }
-
-            int value = send(busAddress, 0, true);
-            resetTransaction();
-            return new MemoryResult.Success(value);
-        }
-
-        return new MemoryResult.Fault(CPUStatus.ExceptionCause.LOAD_FAULT);
+        return new MemoryResult.Success(value);
     }
 
     @Override
     public MemoryResult write(int addr, int width, int value) {
-        if (addr == CTRL && width == 1) {
-            if (value == 0) {
-                resetTransaction();
-                status = STATUS_OK;
-            }
+        int offset = offset(addr);
 
-            if (value == 0x1 || value == 0x2) {
-                busPending = true;
-                busRead = value == 0x1;
-                busPresence = false;
-                busValue = 0;
-            }
-
-            if (value == 0x4) {
-                busPending = true;
-                busRead = true;
-                busPresence = true;
-                busValue = 0;
-            }
-
-            if (value == 0x3 && busPending && !busPresence) {
-                busValue = send(busAddress, busValue, busRead);
-                resetTransaction();
-            } else if (value == 0x3) {
-                status = STATUS_MODE_ERROR;
-            }
-
-            return new MemoryResult.Success(value);
-        }
-
-        if (addr == STATUS_REG && width == 1) {
-            status = STATUS_MODE_ERROR;
+        if (width != 1 && width != 2 && width != 4) {
             return new MemoryResult.Fault(CPUStatus.ExceptionCause.STORE_FAULT);
         }
 
-        if (addr == ADDRESS_SELECT && width == 1) {
-            if (busPending) {
-                busAddress = value;
-                return new MemoryResult.Success(value);
-            }
-
-            status = STATUS_MODE_ERROR;
-            return new MemoryResult.Fault(CPUStatus.ExceptionCause.UNINITIALIZED_BUS_CONTROL);
+        for (int i = 0; i < width; i++) {
+            data[offset + i] = (byte) (value >>> (i * 8));
         }
 
-        if (addr == DATA && width == 4) {
-            if (!busPending) {
-                status = STATUS_MODE_ERROR;
-                return new MemoryResult.Fault(CPUStatus.ExceptionCause.UNINITIALIZED_BUS_CONTROL);
-            }
-
-            if (busPresence) {
-                status = STATUS_MODE_ERROR;
-                return new MemoryResult.Fault(CPUStatus.ExceptionCause.BUS_CONTROL_WRITE_ON_READ);
-            }
-
-            if (busRead) {
-                status = STATUS_MODE_ERROR;
-                return new MemoryResult.Fault(CPUStatus.ExceptionCause.BUS_CONTROL_WRITE_ON_READ);
-            }
-
-            send(busAddress, value, false);
-            resetTransaction();
-            return new MemoryResult.Success(value);
+        if (data[CTRL.offset()] != CTRL_RESET) {
+            return execute();
         }
 
-        return new MemoryResult.Fault(CPUStatus.ExceptionCause.STORE_FAULT);
+        return new MemoryResult.Success(value);
+    }
+
+    private MemoryResult execute() {
+        switch (ctrl()) {
+            case CTRL_RESET -> {
+                reset();
+                return new MemoryResult.Success(status());
+            }
+            case CTRL_READ -> {
+                byte[] result = send(busAddress(), new byte[0], true);
+                int length = dataLength() > 0 ? Math.min(result.length, dataLength()) : result.length;
+                byte[] payload = new byte[length];
+                System.arraycopy(result, 0, payload, 0, length);
+
+                if (!memoryController.flatMemWrite(dataPointer(), payload)) {
+                    setStatus(STATUS_MODE_ERROR);
+                    clear();
+                    return new MemoryResult.Fault(CPUStatus.ExceptionCause.STORE_FAULT);
+                }
+            }
+            case CTRL_WRITE -> {
+                byte[] payload = memoryController.flatMemRead(dataPointer(), dataLength());
+
+                if (payload == null) {
+                    setStatus(STATUS_MODE_ERROR);
+                    clear();
+                    return new MemoryResult.Fault(CPUStatus.ExceptionCause.LOAD_FAULT);
+                }
+
+                send(busAddress(), payload, false);
+            }
+
+            case CTRL_PRESENCE -> {
+                int typeId = presence(busAddress());
+
+                if (status() == STATUS_OK) {
+                    byte[] result = new byte[]{
+                            (byte) typeId,
+                            (byte) (typeId >> 8),
+                            (byte) (typeId >> 16),
+                            (byte) (typeId >> 24)
+                    };
+
+                    if (!memoryController.flatMemWrite(dataPointer(), result)) {
+                        setStatus(STATUS_MODE_ERROR);
+                        clear();
+                        return new MemoryResult.Fault(CPUStatus.ExceptionCause.STORE_FAULT);
+                    }
+                }
+            }
+            default -> {
+                {
+                    clear();
+                    return new MemoryResult.Fault(CPUStatus.ExceptionCause.INCORRECT_BUS_CONTROL);
+                }
+            }
+        }
+
+        clear();
+        return new MemoryResult.Success(status());
     }
 
     public void reset() {
-        resetTransaction();
-        status = STATUS_OK;
+        setStatus(STATUS_OK);
         for (LSDevice device : devices.values()) {
             device.reset();
         }
     }
 
-    private void resetTransaction() {
-        busPending = false;
-        busRead = false;
-        busPresence = false;
-        busAddress = 0;
-        busValue = 0;
+    @Override
+    public void clear() {
+        super.clear();
+        reset();
     }
 
     public boolean attach(int address, LSDevice device) {
@@ -166,26 +175,26 @@ public class LSBus extends MemoryRegion implements MemoryReadable, MemoryWritabl
         devices.remove(address);
     }
 
-    public int send(int address, int value, boolean read) {
+    public byte[] send(int address, byte[] data, boolean read) {
         LSDevice device = devices.get(address);
 
         if (device == null) {
-            status = STATUS_NO_DEVICE;
-            return 0;
+            setStatus(STATUS_NO_DEVICE);
+            return new byte[0];
         }
 
         int deviceStatus = device.status();
         if (deviceStatus == LSDevice.STATUS_BUSY) {
-            status = STATUS_BUSY;
-            return 0;
+            setStatus(STATUS_BUSY);
+            return new byte[0];
         }
         if (deviceStatus == LSDevice.STATUS_ERROR) {
-            status = STATUS_DEVICE_ERROR;
-            return 0;
+            setStatus(STATUS_DEVICE_ERROR);
+            return new byte[0];
         }
 
-        int result = device.handle(value, read);
-        status = device.status() == LSDevice.STATUS_ERROR ? STATUS_DEVICE_ERROR : STATUS_OK;
+        byte[] result = device.handle(data, read);
+        setStatus(device.status() == LSDevice.STATUS_ERROR ? STATUS_DEVICE_ERROR : STATUS_OK);
         return result;
     }
 
@@ -193,19 +202,15 @@ public class LSBus extends MemoryRegion implements MemoryReadable, MemoryWritabl
         LSDevice device = devices.get(address);
 
         if (device == null) {
-            status = STATUS_NO_DEVICE;
+            setStatus(STATUS_NO_DEVICE);
             return 0;
         }
 
-        status = STATUS_OK;
+        setStatus(STATUS_OK);
         return device.typeId();
     }
 
-    public int getStatus() {
-        return status;
-    }
-
     public void setStatus(int status) {
-        this.status = status & 0xFF;
+        this.data[BUS_STATUS.offset()] = (byte) (status & 0xFF);
     }
 }

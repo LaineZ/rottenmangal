@@ -37,17 +37,35 @@ public class UartDevice implements LSDevice {
     }
 
     @Override
-    public int handle(int value, boolean read) {
+    public byte[] handle(byte[] value, boolean read) {
         if (read) {
-            return STATUS_TX_READY;
+            return new byte[] { (byte) (status() & 0xFF) };
         }
 
-        if (txCount.get() < TX_CAPACITY) {
-            txQueue.add(value);
-            txCount.incrementAndGet();
+        int i = 0;
+
+        while (i + 4 <= value.length) {
+            int codepoint = (value[i] & 0xFF)
+                    | ((value[i + 1] & 0xFF) << 8)
+                    | ((value[i + 2] & 0xFF) << 16)
+                    | ((value[i + 3] & 0xFF) << 24);
+            i += 4;
+            enqueue(codepoint);
+        }
+
+        while (i < value.length) {
+            enqueue(value[i] & 0xFF);
+            i++;
         }
 
         return value;
+    }
+
+    private void enqueue(int codepoint) {
+        if (txCount.get() < TX_CAPACITY) {
+            txQueue.add(codepoint);
+            txCount.incrementAndGet();
+        }
     }
 
     public boolean flush() {

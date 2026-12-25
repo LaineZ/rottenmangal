@@ -4,10 +4,12 @@ import java.util.Arrays;
 
 public abstract class MemoryRegion {
     public final int base;
+    public final boolean clearOnReset;
     int size;
-    byte[] data;
+    public byte[] data;
 
-    public MemoryRegion(int base, int size) {
+    public MemoryRegion(int base, int size, boolean clearOnReset) {
+        this.clearOnReset = clearOnReset;
         this.base = base;
         this.size = size;
         this.data = new byte[size];
@@ -29,8 +31,12 @@ public abstract class MemoryRegion {
             throw new IllegalArgumentException("Loaded array block is larger than this shit can handle...");
         }
 
-        Arrays.fill(this.data, 0, this.size, (byte) 0);
+        this.clear();
         System.arraycopy(data, 0, this.data, 0, data.length);
+    }
+
+    public void clear() {
+        Arrays.fill(this.data, 0, this.size, (byte) 0);
     }
 
     public void resize(int newSize) {
@@ -69,5 +75,10 @@ public abstract class MemoryRegion {
     public void flatMemWrite(int address, byte value) {
         var offset = this.offset(address);
         this.data[offset] = value;
+    }
+
+    public byte flatMemRead(int address) {
+        var offset = this.offset(address);
+        return this.data[offset];
     }
 }

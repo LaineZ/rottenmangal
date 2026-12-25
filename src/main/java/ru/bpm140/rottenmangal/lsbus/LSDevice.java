@@ -6,7 +6,7 @@ public interface LSDevice {
     int STATUS_BUSY = 1;
     int STATUS_ERROR = 2;
 
-    int handle(int value, boolean read);
+    byte[] handle(byte[] value, boolean read);
 
     default int typeId() {
         return 0;
@@ -16,6 +16,5 @@ public interface LSDevice {
         return STATUS_READY;
     }
 
-    default void reset() {
-    }
+    default void reset() {}
 }

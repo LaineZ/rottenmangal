@@ -3,8 +3,8 @@ package ru.bpm140.rottenmangal.memory;
 import ru.bpm140.rottenmangal.CPUStatus;
 
 public class CPURAMRegion extends MemoryRegion implements MemoryReadable, MemoryWritable {
-    public CPURAMRegion(int size) {
-        super(0x80000000, size);
+    public CPURAMRegion(int size, boolean clearOnReset) {
+        super(0x80000000, size, clearOnReset);
     }
 
     @Override
