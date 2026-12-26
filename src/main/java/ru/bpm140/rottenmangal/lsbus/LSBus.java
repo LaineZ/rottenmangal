@@ -6,7 +6,6 @@ import ru.bpm140.rottenmangal.memory.MemoryReadable;
 import ru.bpm140.rottenmangal.memory.MemoryRegion;
 import ru.bpm140.rottenmangal.memory.MemoryResult;
 import ru.bpm140.rottenmangal.memory.MemoryWritable;
-
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -38,29 +37,53 @@ public class LSBus extends MemoryRegion implements MemoryReadable, MemoryWritabl
         this.memoryController = memoryController;
     }
 
+    private int register(MMIOData register) {
+        int value = 0;
+
+        for (int i = 0; i < register.width(); i++) {
+            value |= (data[register.offset() + i] & 0xFF) << (i * 8);
+        }
+
+        return value;
+    }
+
     private int busAddress() {
-        return data[ADDRESS_SELECT.offset()];
+        return register(ADDRESS_SELECT);
     }
 
     private int dataLength() {
-        return data[DATA_LENGTH.offset()];
+        return register(DATA_LENGTH);
     }
 
     private int dataPointer() {
-        return data[DATA_POINTER.offset()];
+        return register(DATA_POINTER);
     }
 
     private int status() {
-        return data[BUS_STATUS.offset()];
+        return register(BUS_STATUS);
     }
 
     private int ctrl() {
-        return data[CTRL.offset()];
+        return register(CTRL);
+    }
+
+    private boolean validAccess(int addr, int width) {
+        int offset = offset(addr);
+
+        if (width != 1 && width != 2 && width != 4) {
+            return false;
+        }
+
+        return offset >= 0 && offset + width <= getSize();
     }
 
     @Override
     public MemoryResult read(int addr, int width) {
         int offset = offset(addr);
+
+        if (!validAccess(addr, width)) {
+            return new MemoryResult.Fault(CPUStatus.ExceptionCause.LOAD_FAULT);
+        }
 
         int value = 0;
 
@@ -75,7 +98,7 @@ public class LSBus extends MemoryRegion implements MemoryReadable, MemoryWritabl
     public MemoryResult write(int addr, int width, int value) {
         int offset = offset(addr);
 
-        if (width != 1 && width != 2 && width != 4) {
+        if (!validAccess(addr, width)) {
             return new MemoryResult.Fault(CPUStatus.ExceptionCause.STORE_FAULT);
         }
 
@@ -83,7 +106,7 @@ public class LSBus extends MemoryRegion implements MemoryReadable, MemoryWritabl
             data[offset + i] = (byte) (value >>> (i * 8));
         }
 
-        if (data[CTRL.offset()] != CTRL_RESET) {
+        if (offset == CTRL.offset() && width == CTRL.width()) {
             return execute();
         }
 
@@ -92,10 +115,7 @@ public class LSBus extends MemoryRegion implements MemoryReadable, MemoryWritabl
 
     private MemoryResult execute() {
         switch (ctrl()) {
-            case CTRL_RESET -> {
-                reset();
-                return new MemoryResult.Success(status());
-            }
+            case CTRL_RESET -> clear();
             case CTRL_READ -> {
                 byte[] result = send(busAddress(), new byte[0], true);
                 int length = dataLength() > 0 ? Math.min(result.length, dataLength()) : result.length;
@@ -104,7 +124,6 @@ public class LSBus extends MemoryRegion implements MemoryReadable, MemoryWritabl
 
                 if (!memoryController.flatMemWrite(dataPointer(), payload)) {
                     setStatus(STATUS_MODE_ERROR);
-                    clear();
                     return new MemoryResult.Fault(CPUStatus.ExceptionCause.STORE_FAULT);
                 }
             }
@@ -113,13 +132,11 @@ public class LSBus extends MemoryRegion implements MemoryReadable, MemoryWritabl
 
                 if (payload == null) {
                     setStatus(STATUS_MODE_ERROR);
-                    clear();
                     return new MemoryResult.Fault(CPUStatus.ExceptionCause.LOAD_FAULT);
                 }
 
                 send(busAddress(), payload, false);
             }
-
             case CTRL_PRESENCE -> {
                 int typeId = presence(busAddress());
 
@@ -133,34 +150,26 @@ public class LSBus extends MemoryRegion implements MemoryReadable, MemoryWritabl
 
                     if (!memoryController.flatMemWrite(dataPointer(), result)) {
                         setStatus(STATUS_MODE_ERROR);
-                        clear();
                         return new MemoryResult.Fault(CPUStatus.ExceptionCause.STORE_FAULT);
                     }
                 }
             }
             default -> {
-                {
-                    clear();
-                    return new MemoryResult.Fault(CPUStatus.ExceptionCause.INCORRECT_BUS_CONTROL);
-                }
+                clear();
+                setStatus(STATUS_MODE_ERROR);
+                return new MemoryResult.Fault(CPUStatus.ExceptionCause.INCORRECT_BUS_CONTROL);
             }
         }
 
-        clear();
         return new MemoryResult.Success(status());
-    }
-
-    public void reset() {
-        setStatus(STATUS_OK);
-        for (LSDevice device : devices.values()) {
-            device.reset();
-        }
     }
 
     @Override
     public void clear() {
         super.clear();
-        reset();
+        for (LSDevice device : devices.values()) {
+            device.reset();
+        }
     }
 
     public boolean attach(int address, LSDevice device) {
