@@ -10,13 +10,41 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 public class UartDevice implements LSDevice {
     public static final int BUS_TYPE = 2;
-    public static final int STATUS_TX_READY = 1;
     private static final int TX_CAPACITY = 100;
+    private static final int RX_CAPACITY = 100;
 
     private final CopyOnWriteArrayList<UartListener> listeners = new CopyOnWriteArrayList<>();
     // use int for UTF-8 code point
     private final Queue<Integer> txQueue = new ConcurrentLinkedQueue<>();
     private final AtomicInteger txCount = new AtomicInteger();
+    private final Queue<Integer> rxQueue = new ConcurrentLinkedQueue<>();
+    private final AtomicInteger rxCount = new AtomicInteger();
+
+    public int receive(byte[] data) {
+        int accepted = 0;
+
+        for (byte b : data) {
+            if (!receive(b & 0xFF)) {
+                break;
+            }
+            accepted++;
+        }
+
+        return accepted;
+    }
+
+    public boolean receive(int data) {
+        if (rxCount.get() >= RX_CAPACITY) {
+            return false;
+        }
+        rxQueue.add(data & 0xFF);
+        rxCount.incrementAndGet();
+        return true;
+    }
+
+    public int rxAvailable() {
+        return rxCount.get();
+    }
 
     public void addListener(UartListener listener) {
         listeners.addIfAbsent(listener);
@@ -32,14 +60,28 @@ public class UartDevice implements LSDevice {
     }
 
     @Override
-    public int status() {
-        return txCount.get() >= TX_CAPACITY ? STATUS_BUSY : STATUS_READY;
+    public int status(boolean read) {
+        if (read) {
+            return rxCount.get() >= RX_CAPACITY ? STATUS_BUSY : STATUS_READY;
+        } else {
+            return txCount.get() >= TX_CAPACITY ? STATUS_QUEUE_FULL : STATUS_READY;
+        }
     }
 
     @Override
     public byte[] handle(byte[] value, boolean read) {
         if (read) {
-            return new byte[] { (byte) (status() & 0xFF) };
+            Integer rxValue = rxQueue.poll();
+
+            if (rxValue == null) {
+                return new byte[0];
+            }
+
+            rxCount.decrementAndGet();
+
+            return new byte[] {
+                    (byte) (rxValue & 0xFF)
+            };
         }
 
         int i = 0;
@@ -87,6 +129,8 @@ public class UartDevice implements LSDevice {
     public void clear() {
         txQueue.clear();
         txCount.set(0);
+        rxQueue.clear();
+        rxCount.set(0);
     }
 
     @Override
