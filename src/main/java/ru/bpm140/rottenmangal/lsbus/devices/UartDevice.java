@@ -2,6 +2,7 @@ package ru.bpm140.rottenmangal.lsbus.devices;
 
 import ru.bpm140.rottenmangal.lsbus.LSDevice;
 import ru.bpm140.rottenmangal.interfaces.UartListener;
+import ru.bpm140.rottenmangal.utils.ByteOYobstvo;
 
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -20,30 +21,13 @@ public class UartDevice implements LSDevice {
     private final Queue<Integer> rxQueue = new ConcurrentLinkedQueue<>();
     private final AtomicInteger rxCount = new AtomicInteger();
 
-    public int receive(byte[] data) {
-        int accepted = 0;
-
-        for (byte b : data) {
-            if (!receive(b & 0xFF)) {
-                break;
-            }
-            accepted++;
-        }
-
-        return accepted;
-    }
-
     public boolean receive(int data) {
         if (rxCount.get() >= RX_CAPACITY) {
             return false;
         }
-        rxQueue.add(data & 0xFF);
+        rxQueue.add(data);
         rxCount.incrementAndGet();
         return true;
-    }
-
-    public int rxAvailable() {
-        return rxCount.get();
     }
 
     public void addListener(UartListener listener) {
@@ -78,10 +62,7 @@ public class UartDevice implements LSDevice {
             }
 
             rxCount.decrementAndGet();
-
-            return new byte[] {
-                    (byte) (rxValue & 0xFF)
-            };
+            return ByteOYobstvo.toLeBytes(rxValue);
         }
 
         int i = 0;

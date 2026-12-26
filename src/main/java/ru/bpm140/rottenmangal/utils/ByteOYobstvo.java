@@ -11,11 +11,19 @@ public class ByteOYobstvo {
     }
 
     public static int fromLeBytes(byte[] bytes) {
-        return (bytes[0] & 0xFF)
-                | ((bytes[1] & 0xFF) << 8)
-                | ((bytes[2] & 0xFF) << 16)
-                | ((bytes[3] & 0xFF) << 24);
+        if (bytes.length < 1 || bytes.length > 4) {
+            throw new IllegalArgumentException("Expected 1..4 bytes");
+        }
+
+        int result = 0;
+
+        for (int i = 0; i < bytes.length; i++) {
+            result |= (bytes[i] & 0xFF) << (i * 8);
+        }
+
+        return result;
     }
+
 
     public static byte[] toBeBytes(int value) {
         return new byte[] {
@@ -27,9 +35,16 @@ public class ByteOYobstvo {
     }
 
     public static int fromBeBytes(byte[] bytes) {
-        return ((bytes[0] & 0xFF) << 24)
-                | ((bytes[1] & 0xFF) << 16)
-                | ((bytes[2] & 0xFF) << 8)
-                | (bytes[3] & 0xFF);
+        if (bytes.length < 1 || bytes.length > 4) {
+            throw new IllegalArgumentException("Expected 1..4 bytes");
+        }
+
+        int result = 0;
+
+        for (byte b : bytes) {
+            result = (result << 8) | (b & 0xFF);
+        }
+
+        return result;
     }
 }
